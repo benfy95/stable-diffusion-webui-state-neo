@@ -18,3 +18,20 @@
     margin-top: 32px;
     margin-bottom: 32px;
 }
+/* Header buttons next to "Diffusion in Low Bits" */
+#state_header_buttons {
+    display: flex;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    gap: var(--layout-gap, 0.5em);
+    align-self: flex-start;
+}
+
+/* Same offset as the Refresh button (.quicksettings_row>button) */
+#state_header_buttons > button {
+    margin-top: 1.5em;
+}
+
+#state_header_buttons label {
+    cursor: pointer;
+}

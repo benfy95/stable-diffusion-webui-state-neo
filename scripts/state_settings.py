@@ -4,6 +4,7 @@ Compatible with both AUTOMATIC1111 and Forge WebUI.
 """
 
 import gradio as gr
+
 import modules.shared as shared
 from modules import scripts
 
@@ -15,6 +16,10 @@ def on_ui_settings():
     """
 
     section = ("state", "State")
+
+    shared.opts.add_option("state_save_all", shared.OptionInfo(
+        True, "Save all supported elements (ignores the selections below)", gr.Checkbox, section=section
+    ))
 
     # Main elements (tabs)
     shared.opts.add_option("state", shared.OptionInfo([], "Saved main elements", gr.CheckboxGroup, lambda: {
@@ -37,6 +42,7 @@ def on_ui_settings():
             "batch_count",
             "batch_size",
             "cfg_scale",
+            "distilled_cfg_scale",
             "seed",
             "hires_fix",
             "hires_upscaler",
@@ -46,6 +52,12 @@ def on_ui_settings():
             "hires_resize_y",
             "hires_denoising_strength",
             "hires_cfg_scale",
+            "hires_distilled_cfg_scale",
+            "hires_checkpoint",
+            "hires_sampling",
+            "hires_scheduler",
+            "hires_prompt",
+            "hires_negative_prompt",
             "refiner",
             "refiner_checkpoint",
             "refiner_switch",
@@ -88,6 +100,7 @@ def on_ui_settings():
             "batch_count",
             "batch_size",
             "cfg_scale",
+            "distilled_cfg_scale",
             "denoising_strength",
             "seed",
             "tiled_diffusion",

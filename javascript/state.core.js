@@ -15,6 +15,10 @@ state.core = (function () {
         'hires_resize_y': 'hr_resize_y',
         'hires_denoising_strength': 'denoising_strength',
         'hires_cfg_scale': 'hr_cfg',
+        'hires_distilled_cfg_scale': 'hr_distilled_cfg',
+        'hires_prompt': 'hires_prompt',
+        'hires_negative_prompt': 'hires_neg_prompt',
+        'distilled_cfg_scale': 'distilled_cfg_scale',
         'refiner_switch': 'switch_at',
         'upscaler_2_visibility': 'extras_upscaler_2_visibility',
         'upscaler_scale_by_resize': 'extras_upscaling_resize',
@@ -36,6 +40,9 @@ state.core = (function () {
         'sampling': 'sampling',
         'scheduler': 'scheduler',
         'hires_upscaler': 'hr_upscaler',
+        'hires_checkpoint': 'hr_checkpoint',
+        'hires_sampling': 'hr_sampler',
+        'hires_scheduler': 'hr_scheduler',
         'refiner_checkpoint': 'checkpoint',
         'upscaler_1': 'extras_upscaler_1',
         'upscaler_2': 'extras_upscaler_2',
@@ -56,6 +63,11 @@ state.core = (function () {
 
     // Elements that don't have a tab prefix
     const ELEMENTS_WITHOUT_PREFIX = [
+        'hires_checkpoint',
+        'hires_sampling',
+        'hires_scheduler',
+        'hires_prompt',
+        'hires_negative_prompt',
         'resize_mode',
         'upscaler_2_visibility',
         'upscaler_scale_by_resize',
@@ -83,6 +95,49 @@ state.core = (function () {
 
     let store = null;
 
+    // Functions that read the current value of every tracked element and write it to the store.
+    // They run when the page is hidden or closed, so nothing typed is lost.
+    const savers = [];
+    // No flushing until saved values have been put back, so defaults never overwrite them.
+    let restoring = true;
+
+    function registerSaver(fn) {
+        savers.push(fn);
+    }
+
+    function saveAll() {
+        if (restoring || !store) {
+            return;
+        }
+        savers.forEach(fn => {
+            try {
+                fn();
+            } catch (error) {
+                state.logging.warn('Saver failed', error);
+            }
+        });
+    }
+
+    function finishRestoring() {
+        // Wait for the delayed input restores (~1.5s) and the queued dropdown selections
+        if (typeof selectingQueue !== 'undefined' && selectingQueue >= 0) {
+            setTimeout(finishRestoring, 500);
+            return;
+        }
+        restoring = false;
+        state.logging.log('Restore finished');
+    }
+
+    function bindPageLeave() {
+        window.addEventListener('pagehide', saveAll);
+        window.addEventListener('beforeunload', saveAll);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                saveAll();
+            }
+        });
+    }
+
     function hasSetting(id, tab) {
         const suffix = tab ? `_${tab}` : '';
         return this[`state${suffix}`] && this[`state${suffix}`].indexOf(id) > -1;
@@ -104,11 +159,20 @@ state.core = (function () {
 
     function forEachElement(list, config, action) {
         for (const [settingId, elementId] of Object.entries(list)) {
-            TABS.forEach(tab => {
+            // Elements without a tab prefix are the same element in every tab: handle them once
+            const once = ELEMENTS_WITHOUT_PREFIX.indexOf(settingId) > -1;
+            for (const tab of TABS) {
                 if (config.hasSetting(settingId, tab)) {
-                    action(settingId, elementId, tab);
+                    try {
+                        action(settingId, elementId, tab);
+                    } catch (error) {
+                        state.logging.error(`Failed to handle ${settingId} (${tab})`, error);
+                    }
+                    if (once) {
+                        break;
+                    }
                 }
-            });
+            }
         }
     }
 
@@ -156,6 +220,9 @@ state.core = (function () {
 
         handleExtensions(config);
         handleSettingsPage();
+
+        bindPageLeave();
+        setTimeout(finishRestoring, 3000);
     }
 
     function createHeaderButton(title, text, className, style, action) {
@@ -205,24 +272,59 @@ state.core = (function () {
         };
     }
 
+    // Where the header buttons go: right after "Diffusion in Low Bits" in Forge Neo,
+    // else at the end of the first quicksettings row, else in #quicksettings itself.
+    function getButtonAnchor() {
+        const root = gradioApp();
+        const dtype = root.getElementById('forge_ui_dtype');
+        if (dtype && dtype.parentElement) {
+            return { parent: dtype.parentElement, before: dtype.nextSibling };
+        }
+        const quickSettings = root.getElementById('quicksettings');
+        if (!quickSettings) {
+            return null;
+        }
+        const row = quickSettings.querySelector('.quicksettings_row');
+        return { parent: row || quickSettings, before: null };
+    }
+
     function loadUI(config) {
 
-        let quickSettings = gradioApp().getElementById("quicksettings");
-        let className = quickSettings.querySelector('button').className;
-        let uiConfig = config['state_ui'];
+        const anchor = getButtonAnchor();
+        if (!anchor) {
+            state.logging.warn('Quicksettings not found, State buttons not added');
+            return;
+        }
+
+        const root = gradioApp();
+        const reference = root.getElementById('forge_refresh_checkpoint') || root.querySelector('#quicksettings button');
+        const className = reference ? reference.className : state.utils.getButtonClass();
+        const uiConfig = config['state_ui'];
+
+        let group = root.getElementById('state_header_buttons');
+        if (group) {
+            group.remove();
+        }
+        group = state.utils.html.create('div', { id: 'state_header_buttons' });
+        anchor.parent.insertBefore(group, anchor.before);
+
+        const add = element => {
+            element.classList.add('state-header-button');
+            group.appendChild(element);
+        };
 
         if (!uiConfig || uiConfig.indexOf('Reset Button') > -1) {
-            quickSettings.appendChild(createHeaderButton('State: Reset', "*️⃣", className, {}, actions.resetAll));
+            add(createHeaderButton('State: Reset', "*️⃣", className, {}, actions.resetAll));
         }
 
         if (!uiConfig || uiConfig.indexOf('Export Button') > -1) {
-            quickSettings.appendChild(createHeaderButton('State: Export',"📤", className, {}, actions.exportState));
+            add(createHeaderButton('State: Export', "📤", className, {}, actions.exportState));
         }
 
         if (!uiConfig || uiConfig.indexOf('Import Button') > -1) {
-            let fileInput = createHeaderFileInput('State: Import',"📥", className);
-            quickSettings.appendChild(fileInput.hiddenButton);
-            quickSettings.appendChild(fileInput.button);
+            let fileInput = createHeaderFileInput('State: Import', "📥", className);
+            add(fileInput.hiddenButton);
+            add(fileInput.button);
         }
     }
 
@@ -292,9 +394,14 @@ state.core = (function () {
     }
 
     function storeTab() {
-        var selected = getSelectedTabButton();
-        if (selected) {
-            store.set('tab', selected.textContent);
+        // The clicked button is the new tab; .selected only moves after this handler runs
+        if (this && this.textContent) {
+            store.set('tab', this.textContent);
+        } else {
+            var selected = getSelectedTabButton();
+            if (selected) {
+                store.set('tab', selected.textContent);
+            }
         }
         bindTabClickEvents(); // dirty hack here...
     }
@@ -349,6 +456,11 @@ state.core = (function () {
                 }
                 store.set(id, value);
             });
+        });
+
+        registerSaver(function () {
+            let value = primaryElement.type === 'checkbox' ? primaryElement.checked : primaryElement.value;
+            store.set(id, value);
         });
 
         // Special handling for seed buttons
@@ -448,14 +560,38 @@ state.core = (function () {
             elements.forEach(function (element) {
                 state.utils.handleSelect(element, id, store);
             });
+            registerSaver(() => {
+                const value = state.utils.getDropdownValue(elements[0]);
+                if (value) {
+                    store.set(id, value);
+                }
+            });
         } else {
-            state.utils.handleSelect(getElement(id), id, store);
+            const select = getElement(id);
+            if (!select) {
+                state.logging.warn(`Select not found: ${id}`);
+                return;
+            }
+            state.utils.handleSelect(select, id, store);
+            registerSaver(() => {
+                const value = state.utils.getDropdownValue(select);
+                if (value) {
+                    store.set(id, value);
+                }
+            });
         }
     }
 
     function handleSavedMultiSelects(id, duplicateIds) {
         const select = gradioApp().getElementById(`${id}`);
+        if (!select) {
+            state.logging.warn(`Multi-select not found: ${id}`);
+            return;
+        }
         state.utils.handleMultipleSelect(select, id, store);
+        registerSaver(() => {
+            store.set(id, JSON.stringify(state.utils.getMultiSelectValues(select)));
+        });
     }
 
     function handleToggleButton(id, duplicateIds) {
@@ -474,18 +610,27 @@ state.core = (function () {
             elements = gradioApp().querySelectorAll(`${selector}.input-accordion > .label-wrap`);
         }
 
+        const isOpen = function (labelWrap) {
+            const parent = labelWrap.parentNode;
+            // InputAccordion: open == enabled, mirrored by its hidden checkbox
+            const checkbox = parent.querySelector('input[type="checkbox"]');
+            if (parent.classList.contains('input-accordion') && checkbox) {
+                return checkbox.checked;
+            }
+            return parent.classList.contains('input-accordion-open') ||
+                   labelWrap.classList.contains('open') ||
+                   state.utils.isAccordionOpen(parent);
+        };
+
         elements.forEach(function (element) {
-            if (store.get(id) === 'true') {
+            if (store.get(id) === 'true' && !isOpen(element)) {
                 state.utils.clickToggleMenu(element);
             }
             element.addEventListener('click', function () {
-                var parent = this.parentNode;
-                // Check for open state using multiple methods for compatibility
-                var isOpen = parent.classList.contains('input-accordion-open') ||
-                             this.classList.contains('open') ||
-                             state.utils.isAccordionOpen(parent);
-                store.set(id, isOpen);
+                // Gradio updates the open state after the click handler runs
+                setTimeout(() => store.set(id, isOpen(element)), 300);
             });
+            registerSaver(() => store.set(id, isOpen(element)));
         });
     }
 
@@ -493,7 +638,11 @@ state.core = (function () {
         if (config['state_extensions']) {
             config['state_extensions'].forEach(function (ext) {
                 if (ext in state.extensions) {
-                    state.extensions[ext].init();
+                    try {
+                        state.extensions[ext].init();
+                    } catch (error) {
+                        state.logging.error(`Extension handler failed: ${ext}`, error);
+                    }
                 }
             });
         }
@@ -502,6 +651,9 @@ state.core = (function () {
     function handleSettingsPage() {
 
         const page = gradioApp().querySelector('#settings_state');
+        if (!page) {
+            return;
+        }
         state.utils.html.setStyle(page.querySelectorAll('fieldset'), {
             'marginTop': '20px',
             'marginBottom': '10px'
@@ -558,6 +710,7 @@ state.core = (function () {
         resetAll: function () {
             let confirmed = confirm('Reset all state values?');
             if (confirmed) {
+                restoring = true; // keep the page-leave save from writing everything back
                 store.clearAll();
                 alert('All state values deleted!');
             }
@@ -574,6 +727,7 @@ state.core = (function () {
             const file = fileInput.files[0];
             const reader = new FileReader();
             reader.onload = function (event) {
+                restoring = true; // keep the page-leave save from overwriting the import
                 store.load(JSON.parse(event.target.result));
                 window.location.reload();
             };
@@ -581,5 +735,5 @@ state.core = (function () {
         }
     };
 
-    return { init };
+    return { init, saveAll };
 }());

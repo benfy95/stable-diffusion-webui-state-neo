@@ -1,9 +1,11 @@
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
-
 import gradio as gr
-import modules.shared as shared
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
 import modules.script_callbacks as script_callbacks
+import modules.shared as shared
+
+STATE_KEYS = ('state', 'state_txt2img', 'state_img2img', 'state_extensions')
 
 
 class StateApi():
@@ -25,25 +27,24 @@ class StateApi():
         self.app = app
         self.add_api_route('/config.json', self.get_config, methods=['GET'])
 
+    @staticmethod
+    def get_choices(key):
+        info = shared.opts.data_labels.get(key)
+        if info is None or info.component_args is None:
+            return []
+        args = info.component_args() if callable(info.component_args) else info.component_args
+        return list(args.get('choices', []))
+
     def get_config(self):
         """
-        Return the UI settings file containing state configuration.
-        Works with both A1111 and Forge which may have different settings locations.
+        Build the state configuration from the live options.
+        When "Save all supported elements" is enabled, every list is filled with all of its choices.
         """
         try:
-            # Try standard location first (works for both A1111 and Forge)
-            settings_file = getattr(shared.cmd_opts, 'ui_settings_file', None)
-            if settings_file:
-                return FileResponse(settings_file)
-
-            # Fallback: try to get settings from shared.opts
-            config = {
-                'state': getattr(shared.opts, 'state', []),
-                'state_txt2img': getattr(shared.opts, 'state_txt2img', []),
-                'state_img2img': getattr(shared.opts, 'state_img2img', []),
-                'state_extensions': getattr(shared.opts, 'state_extensions', []),
-                'state_ui': getattr(shared.opts, 'state_ui', []),
-            }
+            save_all = bool(getattr(shared.opts, 'state_save_all', True))
+            config = {'state_save_all': save_all, 'state_ui': list(getattr(shared.opts, 'state_ui', []) or [])}
+            for key in STATE_KEYS:
+                config[key] = self.get_choices(key) if save_all else list(getattr(shared.opts, key, []) or [])
             return JSONResponse(content=config)
         except Exception as e:
             print(f"[State] Error loading config: {e}")

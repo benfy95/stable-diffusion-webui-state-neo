@@ -215,7 +215,7 @@ state.utils = {
 
             if (value) {
 
-                value = value.split(',').reverse();
+                value = state.utils.parseList(value).reverse();
 
                 if (value.length) {
 
@@ -248,13 +248,25 @@ state.utils = {
             state.utils.onContentChange(select, function (el) {
                 // Use compatibility helper to get multi-select values
                 const selected = state.utils.getMultiSelectValues(el);
-                store.set(id, selected);
+                store.set(id, JSON.stringify(selected));
             });
         } catch (error) {
             console.error('[state]: Error:', error);
         }
     },
-    txtToId: function txtToId(txt) {
+    // Multi-select values are stored as JSON; older versions stored a comma-joined string
+    parseList: function parseList(value) {
+        try {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) {
+                return parsed.map(String);
+            }
+        } catch (e) {
+            // not JSON: legacy format
+        }
+        return value.split(',');
+    },
+        txtToId: function txtToId(txt) {
         return txt.split(' ').join('-').toLowerCase();
     },
     callXTimes: function callXTimes(func, times) {
